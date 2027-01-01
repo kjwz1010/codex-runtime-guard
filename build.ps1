@@ -21,7 +21,7 @@ try {
     )
     $references = $assemblies | ForEach-Object { "/r:$framework\$_.dll" }
     dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize /win32icon:app.ico `
-        /resource:Main.xaml,Main.xaml /out:payload\CodexRuntimeFilter.exe @references App.cs
+        /resource:Main.xaml,Main.xaml /out:payload\CodexRuntimeGuard.exe @references App.cs
     if ($LASTEXITCODE) { throw 'Compilation failed.' }
     if ($CompileOnly) { return }
 
@@ -35,7 +35,7 @@ try {
     if ($LASTEXITCODE) { throw 'Runtime preparation failed.' }
     & $Iscc /Q setup.iss
     if ($LASTEXITCODE) { throw 'Installer compilation failed.' }
-    Get-FileHash -LiteralPath 'out\CodexRuntimeFilter_Setup.exe' -Algorithm SHA256
+    Get-FileHash -LiteralPath 'out\CodexRuntimeGuard_Setup.exe' -Algorithm SHA256
 }
 finally {
     Pop-Location

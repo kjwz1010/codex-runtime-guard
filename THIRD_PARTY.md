@@ -11,6 +11,6 @@
 | WinDivert 2.2.2 | [WinDivert](https://github.com/basil00/WinDivert) | 许可文本见 `runtime/packages/mitmproxy_windows/LICENSE` |
 | pydivert 3.1.3、ldap3 2.9.1、urwid 4.2.5 | [pydivert](https://pypi.org/project/pydivert/3.1.3/#files) · [ldap3](https://pypi.org/project/ldap3/2.9.1/#files) · [urwid](https://pypi.org/project/urwid/4.2.5/#files) | 版本、作者和许可信息见各自的包元数据 |
 
-完整 Python 依赖版本见[项目的 requirements.txt](https://github.com/kjwz1010/codex-runtime-guard/blob/v2.0.0/requirements.txt)。可在 [PyPI](https://pypi.org/) 按包名和版本查找上游源码与发行文件。
+完整 Python 依赖版本见[项目的 requirements.txt](https://github.com/kjwz1010/codex-runtime-guard/blob/v2.0.1/requirements.txt)。可在 [PyPI](https://pypi.org/) 按包名和版本查找上游源码与发行文件。
 
 安装向导使用 [Inno Setup](https://jrsoftware.org/isinfo.php) 生成。

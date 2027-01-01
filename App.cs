@@ -17,8 +17,10 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using static System.Environment;
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyProduct("Codex 运行时拦截器")]
+[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyProduct("Codex Runtime Guard")]
+[assembly: AssemblyTitle("Codex Runtime Guard")]
+[assembly: AssemblyDescription("Codex Runtime Guard")]
 class Settings {
     public bool AutoStart, StartHidden, Enabled;
     public bool CloseToTray = true, Notify = true;
@@ -27,18 +29,20 @@ class Settings {
 }
 
 class Manager {
-    const string Title = "Codex 运行时拦截器";
+    const string Title = "Codex Runtime Guard";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string RunName = "CodexRuntimeFilter2";
+    const string RunName = "Codex Runtime Guard";
+    const string PreviousRunName = "CodexRuntimeFilter2";
     static readonly string Home = GetFolderPath(SpecialFolder.UserProfile);
-    static string Data = Path.Combine(GetFolderPath(SpecialFolder.LocalApplicationData), "CodexRuntimeFilter");
+    static readonly string LocalData = GetFolderPath(SpecialFolder.LocalApplicationData);
+    static string Data = Path.Combine(LocalData, "CodexRuntimeGuard");
     static string Logs => Path.Combine(Data,"logs");
     static string Config => Path.Combine(Data,"config.json");
     static string Certs => Path.Combine(Data,"certs");
     static readonly string Exe = Assembly.GetExecutingAssembly().Location;
     static readonly string Root = Path.GetDirectoryName(Exe);
     static readonly string Identity = WindowsIdentity.GetCurrent().User.Value;
-    static readonly string Instance = @"Local\CodexRuntimeFilter2-" + Identity;
+    static readonly string Instance = @"Local\CodexRuntimeGuard-" + Identity;
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Settings settings;
     static EventWaitHandle show, quit;
@@ -82,6 +86,17 @@ class Manager {
                 key.DeleteValue(RunName,false);
         }
         settings.AutoStart=value;
+    }
+    static void UpgradeLogin() {
+        string oldCommand = "\"" + Path.Combine(Root, "CodexRuntimeFilter.exe") + "\" --login";
+        string registered = Registry.GetValue(@"HKEY_CURRENT_USER\" + RunKey, PreviousRunName, null) as string;
+        if (!string.Equals(registered, oldCommand, StringComparison.OrdinalIgnoreCase)) return;
+
+        SetLogin(settings.AutoStart);
+        using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true)) {
+            if (string.Equals(key.GetValue(PreviousRunName) as string, oldCommand, StringComparison.OrdinalIgnoreCase))
+                key.DeleteValue(PreviousRunName, false);
+        }
     }
     static bool Trust(string thumb, bool remove=false) {
         if (string.IsNullOrEmpty(thumb)) return false;
@@ -130,6 +145,10 @@ class Manager {
                 }
                 try {
                     if (action=="--shutdown") return 0;
+                    // Reuse the previous profile so upgrades keep the same local CA and logs.
+                    string previousData = Path.Combine(LocalData, "CodexRuntimeFilter");
+                    if (!File.Exists(Config) && File.Exists(Path.Combine(previousData, "config.json")))
+                        Data = previousData;
                     if (Directory.Exists(Path.Combine(Root,"UserData")) && !File.Exists(Config)) Data=Path.Combine(Root,"UserData");
                     if (action=="--uninstall" && !Directory.Exists(Data)) {SetLogin(false);return 0;}
                     if (!Directory.Exists(Data)) {
@@ -139,6 +158,10 @@ class Manager {
                     PrivateDirectory(Data);
                     settings=File.Exists(Config)?Json.Deserialize<Settings>(File.ReadAllText(Config)):new Settings();
                     if(action=="--uninstall") { CleanData(); return 0; }
+                    if (action == "--configure-upgrade") {
+                        UpgradeLogin();
+                        return 0;
+                    }
                     PrivateDirectory(Logs);
                     if(action=="--configure") {
                         SetLogin(args[1]=="1");
@@ -153,7 +176,7 @@ class Manager {
                 } finally {mutex.ReleaseMutex();}
             }
         } catch(Exception ex) {
-            if (!stop && action!="--configure") MessageBox.Show(ex.GetBaseException().Message,Title);
+            if (!stop && action!="--configure" && action!="--configure-upgrade") MessageBox.Show(ex.GetBaseException().Message,Title);
             return 1;
         }
     }

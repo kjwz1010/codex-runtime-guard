@@ -1,6 +1,6 @@
-#define ProductName "Codex 运行时拦截器"
-#define ProductExe "CodexRuntimeFilter.exe"
-#define ProductVersion "2.0.0"
+#define ProductName "Codex Runtime Guard"
+#define ProductExe "CodexRuntimeGuard.exe"
+#define ProductVersion "2.0.1"
 #ifndef ChineseLanguageFile
   #define ChineseLanguageFile "compiler:Languages\ChineseSimplified.isl"
 #endif
@@ -12,7 +12,7 @@ AppVersion={#ProductVersion}
 AppVerName={#ProductName} {#ProductVersion}
 VersionInfoVersion={#ProductVersion}.0
 VersionInfoDescription={#ProductName} 安装程序
-DefaultDirName={localappdata}\Programs\CodexRuntimeFilter
+DefaultDirName={localappdata}\Programs\CodexRuntimeGuard
 DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -25,7 +25,7 @@ UninstallDisplayIcon={app}\{#ProductExe}
 SetupIconFile=app.ico
 WizardStyle=modern
 OutputDir=out
-OutputBaseFilename=CodexRuntimeFilter_Setup
+OutputBaseFilename=CodexRuntimeGuard_Setup
 Compression=lzma2
 SolidCompression=yes
 
@@ -47,14 +47,18 @@ Source: "out\runtime\*"; DestDir: "{app}\runtime"; Excludes: "__pycache__,*.pyc,
 
 [Icons]
 Name: "{userprograms}\{#ProductName}"; Filename: "{app}\{#ProductExe}"; Parameters: "--show"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#ProductName} 2"; Filename: "{app}\{#ProductExe}"; Parameters: "--show"; WorkingDir: "{app}"; Tasks: desktop
+Name: "{userdesktop}\{#ProductName}"; Filename: "{app}\{#ProductExe}"; Parameters: "--show"; WorkingDir: "{app}"; Tasks: desktop
 
 [Run]
-Filename: "{app}\{#ProductExe}"; Parameters: "--show"; Description: "运行{#ProductName}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#ProductExe}"; Parameters: "--show"; Description: "运行 {#ProductName}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 [Code]
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRuntimeFilter_is1';
+  PreviousExe = 'CodexRuntimeFilter.exe';
 var
   PreviousDirectory: String;
+  UpgradingFrom200: Boolean;
 
 function IsFreshInstall: Boolean;
 begin
@@ -62,10 +66,15 @@ begin
 end;
 
 function InitializeSetup: Boolean;
+var
+  PreviousVersion: String;
 begin
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRuntimeFilter_is1',
-      'InstallLocation', PreviousDirectory) then
+  if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', PreviousDirectory) then
+  begin
     PreviousDirectory := RemoveBackslashUnlessRoot(PreviousDirectory);
+    if RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', PreviousVersion) then
+      UpgradingFrom200 := (PreviousDirectory <> '') and (PreviousVersion = '2.0.0');
+  end;
   Result := True;
 end;
 
@@ -88,11 +97,11 @@ begin
   end;
 end;
 
-function RunManager(const Directory, Arguments: String): Boolean;
+function RunManager(const Directory, Executable, Arguments: String): Boolean;
 var
   ExitCode: Integer;
 begin
-  Result := Exec(AddBackslash(Directory) + '{#ProductExe}', Arguments, Directory,
+  Result := Exec(AddBackslash(Directory) + Executable, Arguments, Directory,
     SW_HIDE, ewWaitUntilTerminated, ExitCode);
   if Result then
     Result := ExitCode = 0;
@@ -102,7 +111,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Directory: String;
+  Directory, InstalledExe: String;
 begin
   Directory := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   Result := '';
@@ -113,11 +122,47 @@ begin
   end
   else if CompareText(PreviousDirectory, Directory) <> 0 then
     Result := '升级时请保留原安装位置 ' + PreviousDirectory + '。如要更改位置，请先卸载旧版本。'
-  else if FileExists(AddBackslash(Directory) + '{#ProductExe}') then
+  else
   begin
-    if not RunManager(Directory, '--shutdown') then
-      Result := '无法停止运行中的拦截器。请退出程序后重试。';
+    if UpgradingFrom200 then
+      InstalledExe := PreviousExe
+    else
+      InstalledExe := '{#ProductExe}';
+    if FileExists(AddBackslash(Directory) + InstalledExe) then
+      if not RunManager(Directory, InstalledExe, '--shutdown') then
+        Result := '无法停止运行中的程序。请退出程序后重试。';
   end;
+end;
+
+procedure RemovePreviousShortcut(const ShortcutPath, PreviousTarget: String);
+var
+  Shell, Shortcut: Variant;
+  Target: String;
+begin
+  if not FileExists(ShortcutPath) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(ShortcutPath);
+    Target := Shortcut.TargetPath;
+    if CompareText(Target, PreviousTarget) = 0 then
+      if not DeleteFile(ShortcutPath) then
+        Log('Could not remove previous shortcut ' + ShortcutPath);
+  except
+    Log('Could not verify shortcut ' + ShortcutPath + ': ' + GetExceptionMessage);
+  end;
+end;
+
+procedure RemovePreviousFiles;
+var
+  PreviousTarget: String;
+begin
+  PreviousTarget := AddBackslash(PreviousDirectory) + PreviousExe;
+  RemovePreviousShortcut(ExpandConstant('{userprograms}\Codex 运行时拦截器.lnk'), PreviousTarget);
+  RemovePreviousShortcut(ExpandConstant('{userdesktop}\Codex 运行时拦截器 2.lnk'), PreviousTarget);
+  if FileExists(PreviousTarget) then
+    if not DeleteFile(PreviousTarget) then
+      SuppressibleMsgBox('旧版程序文件未能删除。请退出旧版后手动删除 ' + PreviousTarget, mbError, MB_OK, IDOK);
 end;
 
 function OptionValue(const Task: String): String;
@@ -132,11 +177,16 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   Arguments: String;
 begin
-  if (CurStep = ssPostInstall) and IsFreshInstall then
+  if CurStep = ssPostInstall then
   begin
-    Arguments := '--configure ' + OptionValue('login') + ' ' + OptionValue('minimized');
-    if not RunManager(ExpandConstant('{app}'), Arguments) then
-      SuppressibleMsgBox('程序已安装，但启动选项未保存。请打开程序，在设置中重新选择。', mbError, MB_OK, IDOK);
+    if IsFreshInstall then
+      Arguments := '--configure ' + OptionValue('login') + ' ' + OptionValue('minimized')
+    else
+      Arguments := '--configure-upgrade';
+    if not RunManager(ExpandConstant('{app}'), '{#ProductExe}', Arguments) then
+      SuppressibleMsgBox('程序已安装，但启动选项未保存。请打开程序，在设置中重新选择。', mbError, MB_OK, IDOK)
+    else if UpgradingFrom200 then
+      RemovePreviousFiles;
   end;
 end;
 
@@ -144,7 +194,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    if not RunManager(ExpandConstant('{app}'), '--uninstall') then
+    if not RunManager(ExpandConstant('{app}'), '{#ProductExe}', '--uninstall') then
     begin
       SuppressibleMsgBox('程序未能确认代理和证书已清理，卸载已停止。请使用原安装账户退出程序后重试。若程序文件缺失，请先重新安装以修复。', mbError, MB_OK, IDOK);
       Abort;

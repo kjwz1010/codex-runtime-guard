@@ -2,14 +2,16 @@
 
 Windows x64 上的 Codex 运行时降级拦截工具。切换 ChatGPT 账号后，如果客户端请求下载低于本机版本的运行时，工具会拦截这次下载，并在活动日志中显示本地版本和请求版本。
 
-[下载 Windows x64 安装包](https://github.com/kjwz1010/codex-runtime-guard/releases/latest/download/CodexRuntimeFilter_Setup.exe) · [版本说明](https://github.com/kjwz1010/codex-runtime-guard/releases) · [反馈问题](https://github.com/kjwz1010/codex-runtime-guard/issues)
+[下载 Windows x64 安装包](https://github.com/kjwz1010/codex-runtime-guard/releases/latest/download/CodexRuntimeGuard_Setup.exe) · [版本说明](https://github.com/kjwz1010/codex-runtime-guard/releases) · [反馈问题](https://github.com/kjwz1010/codex-runtime-guard/issues)
 
 这是独立的第三方工具，与 OpenAI 无隶属关系。它不能保证不同账号都能使用同一版本的运行时。
 
 ## 安装与启用
 
-1. 在运行 ChatGPT 的 Windows 账号下打开 `CodexRuntimeFilter_Setup.exe`。选择可写的空目录，按需勾选桌面快捷方式、登录自启和启动时最小化。安装包自带 Python 和代理依赖，支持离线安装。
-2. 打开「Codex 运行时拦截器」，确认主页显示本地运行时版本。首次安装默认未启用拦截。若检测到旧脚本版的受信任证书，程序会先询问是否停止旧代理并撤销旧证书信任。
+已有 v2.0.0 的用户可直接运行新版安装包，保留原安装位置。升级后程序和快捷方式统一使用新名称，已有配置、日志和本机证书继续使用原数据目录。
+
+1. 在运行 ChatGPT 的 Windows 账号下打开 `CodexRuntimeGuard_Setup.exe`。选择可写的空目录，按需勾选桌面快捷方式、登录自启和启动时最小化。安装包自带 Python 和代理依赖，支持离线安装。
+2. 打开「Codex Runtime Guard」，确认主页显示本地运行时版本。首次安装默认未启用拦截。若检测到旧脚本版的受信任证书，程序会先询问是否停止旧代理并撤销旧证书信任。
 3. 点击「启用拦截」，阅读证书提示并核对指纹。Windows 可能要求确认根证书信任或驱动加载。若不接受，请取消启用。
 4. 出现运行时下载请求后，查看「最近捕获」和「活动日志」。代理已就绪只说明引擎已启动，实际捕获结果以日志为准。
 
@@ -34,7 +36,7 @@ Windows x64 上的 Codex 运行时降级拦截工具。切换 ChatGPT 账号后�
 
 - 默认关闭窗口后保留托盘图标。双击图标重新打开主界面。可在设置中修改主题、自启、通知间隔和日志保留时间。
 - 选择「停止拦截」或托盘中的「退出并撤销证书」会停止代理并尝试撤销证书信任。若网络、插件或更新异常，先停止拦截，再重启 ChatGPT。
-- 活动日志默认保留 30 天，累计拦截数只统计保留期内的记录。通过「活动日志 → 打开日志目录」查看文件。默认数据目录为 `%LOCALAPPDATA%\CodexRuntimeFilter`，无法创建时会尝试安装目录下的 `UserData`。
+- 活动日志默认保留 30 天，累计拦截数只统计保留期内的记录。通过「活动日志 → 打开日志目录」查看文件。默认数据目录为 `%LOCALAPPDATA%\CodexRuntimeGuard`，无法创建时会尝试安装目录下的 `UserData`。
 - 请使用原安装账号通过 Windows「已安装的应用」卸载。若提示撤销证书失败，请保留程序文件，核对设置中的证书指纹后再处理。
 
 ## 从源码构建
@@ -47,15 +49,15 @@ Windows x64 上的 Codex 运行时降级拦截工具。切换 ChatGPT 账号后�
 .\build.ps1 -CompileOnly
 ```
 
-构建完整安装包时，可复用 [v2.0.0](https://github.com/kjwz1010/codex-runtime-guard/releases/tag/v2.0.0) 安装目录中的 `runtime`。只复制该文件夹，不要复制个人配置或证书。以下示例使用默认安装位置。
+构建完整安装包时，可复用 [v2.0.1](https://github.com/kjwz1010/codex-runtime-guard/releases/tag/v2.0.1) 安装目录中的 `runtime`。只复制该文件夹，不要复制个人配置或证书。以下示例使用默认安装位置。
 
 ```powershell
-$installedRuntime = Join-Path $env:LOCALAPPDATA 'Programs\CodexRuntimeFilter\runtime'
+$installedRuntime = Join-Path $env:LOCALAPPDATA 'Programs\CodexRuntimeGuard\runtime'
 Copy-Item -LiteralPath $installedRuntime -Destination .\payload\runtime -Recurse
 .\build.ps1 -Iscc 'C:\Program Files\Inno Setup 7\ISCC.exe'
 ```
 
-按实际路径指定 `ISCC.exe`。已有 `payload\runtime` 时跳过复制。构建脚本会在 `out\runtime` 准备依赖副本，移除未用的第三方证书链和私钥，检查常见私钥文件及 PEM 数据，再生成 `out\CodexRuntimeFilter_Setup.exe`。
+按实际路径指定 `ISCC.exe`。已有 `payload\runtime` 时跳过复制。构建脚本会在 `out\runtime` 准备依赖副本，移除未用的第三方证书链和私钥，检查常见私钥文件及 PEM 数据，再生成 `out\CodexRuntimeGuard_Setup.exe`。
 
 | 文件 | 用途 |
 | --- | --- |
