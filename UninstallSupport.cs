@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Security.Cryptography;
+using System.Reflection;
 using System.ComponentModel;
 using Microsoft.Win32;
 using System.Security.Principal;
@@ -13,6 +15,45 @@ internal static class UninstallSupport {
 
     // Elevated redirectors may not expose their process path to the desktop app.
     // Probe our own binaries instead of killing processes by name.
+    static string FileDigest(string path) {
+        using (var stream = File.OpenRead(path))
+        using (var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+    }
+
+    public static void ScheduleTempCleanup(string root, int uninstallPid) {
+        // Inno keeps the completion marker open until its second phase exits.
+        try {
+            using (var process = Process.GetProcessById(uninstallPid)) {
+                string image = process.MainModule.FileName;
+                if (!string.Equals(Path.GetFileName(image), "_unins.tmp", StringComparison.OrdinalIgnoreCase)) return;
+                string folder = Path.GetFileName(Path.GetDirectoryName(image));
+                string copy = Path.Combine(Path.GetTempPath(), folder, "_unins.tmp");
+                if (!string.Equals(Path.GetFullPath(image), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase)) return;
+                string digest = FileDigest(copy);
+                if (digest != FileDigest(Path.Combine(root, "unins000.exe"))) return;
+
+                string script;
+                using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("CleanupUninstaller.ps1")))
+                    script = reader.ReadToEnd();
+                var start = new ProcessStartInfo {
+                    FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                    Arguments = "-NoProfile -NonInteractive -Command \"" + script + "\"",
+                    WorkingDirectory = Environment.SystemDirectory,
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                start.EnvironmentVariables["CRG_UNINSTALL_PID"] = uninstallPid.ToString();
+                start.EnvironmentVariables["CRG_UNINSTALL_FOLDER"] = folder;
+                start.EnvironmentVariables["CRG_UNINSTALL_HASH"] = digest;
+                using (Process.Start(start)) {}
+            }
+        } catch (Exception error) {
+            // Keep Inno's deferred cleanup if the system prevents immediate removal.
+            Trace.WriteLine(error.Message);
+        }
+    }
+
     static bool InUse(string path) {
         try {
             using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {}

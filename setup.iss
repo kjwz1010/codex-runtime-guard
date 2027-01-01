@@ -1,6 +1,8 @@
 #define ProductName "Codex Runtime Guard"
 #define ProductExe "CodexRuntimeGuard.exe"
-#define ProductVersion "2.0.2"
+#define DriverPath "packages\mitmproxy_windows\WinDivert64.sys"
+#define DriverDigest GetSHA256OfFile(SourcePath + "\out\runtime\" + DriverPath)
+#define ProductVersion "2.0.3"
 #ifndef ChineseLanguageFile
   #define ChineseLanguageFile "compiler:Languages\ChineseSimplified.isl"
 #endif
@@ -43,7 +45,9 @@ Source: "payload\engine\guard.py"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "payload\engine\launcher.py"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "third_party\mitmproxy_rs.LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "out\runtime\*"; DestDir: "{app}\runtime"; Excludes: "__pycache__,*.pyc,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "out\runtime\*"; DestDir: "{app}\runtime"; Excludes: "\{#DriverPath},__pycache__,*.pyc,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+Source: "out\runtime\{#DriverPath}"; DestDir: "{app}\runtime\packages\mitmproxy_windows"; Flags: ignoreversion; Check: InstallDriver
 
 [Icons]
 Name: "{userprograms}\{#ProductName}"; Filename: "{app}\{#ProductExe}"; Parameters: "--show"; WorkingDir: "{app}"
@@ -62,6 +66,15 @@ const
 var
   PreviousDirectory: String;
   UpgradingFrom200: Boolean;
+  ReuseDriver: Boolean;
+
+function CurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function InstallDriver: Boolean;
+begin
+  Result := not ReuseDriver;
+end;
 
 function IsFreshInstall: Boolean;
 begin
@@ -114,7 +127,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Directory, InstalledExe: String;
+  Directory, InstalledExe, DriverFile, Arguments: String;
+  ExitCode: Integer;
 begin
   Directory := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   Result := '';
@@ -127,13 +141,38 @@ begin
     Result := '升级时请保留原安装位置 ' + PreviousDirectory + '。如要更改位置，请先卸载旧版本。'
   else
   begin
+    DriverFile := AddBackslash(Directory) + 'runtime\{#DriverPath}';
+    ReuseDriver := False;
+    if FileExists(DriverFile) then
+    begin
+      try
+        ReuseDriver := CompareText(GetSHA256OfFile(DriverFile), '{#DriverDigest}') = 0;
+      except
+        Result := '无法读取现有 WinDivert 驱动，请关闭相关程序后重试。';
+        Exit;
+      end;
+    end;
+    if ReuseDriver then Log('Reusing identical WinDivert driver (SHA-256 matched).');
+    if not FileExists(ExpandConstant('{tmp}\{#ProductExe}')) then
+      ExtractTemporaryFile('{#ProductExe}');
     if UpgradingFrom200 then
       InstalledExe := PreviousExe
     else
       InstalledExe := '{#ProductExe}';
     if FileExists(AddBackslash(Directory) + InstalledExe) then
       if not RunManager(Directory, InstalledExe, '--shutdown') then
+      begin
         Result := '无法停止运行中的程序。请退出程序后重试。';
+        Exit;
+      end;
+
+    Arguments := '--prepare-upgrade "' + Directory + '"';
+    if not ReuseDriver and FileExists(DriverFile) then
+      Arguments := Arguments + ' --replace-driver';
+    if WizardSilent then Arguments := Arguments + ' --silent';
+    if not Exec(ExpandConstant('{tmp}\{#ProductExe}'), Arguments, ExpandConstant('{tmp}'),
+                SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+      Result := '代理或驱动文件仍被占用。请关闭使用 WinDivert 的程序，必要时重启后再升级。';
   end;
 end;
 
@@ -241,7 +280,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     CancelPendingCleanup;
-    Arguments := '--uninstall';
+    Arguments := '--uninstall ' + IntToStr(CurrentProcessId);
     if UninstallSilent then Arguments := Arguments + ' --silent';
     if not Exec(AddBackslash(Directory) + '{#ProductExe}', Arguments, Directory,
                 SW_HIDE, ewWaitUntilTerminated, ExitCode) then

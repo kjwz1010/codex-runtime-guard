@@ -17,7 +17,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using static System.Environment;
-[assembly: AssemblyVersion("2.0.2.0")]
+[assembly: AssemblyVersion("2.0.3.0")]
 [assembly: AssemblyProduct("Codex Runtime Guard")]
 [assembly: AssemblyTitle("Codex Runtime Guard")]
 [assembly: AssemblyDescription("Codex Runtime Guard")]
@@ -187,6 +187,14 @@ class Manager {
     [STAThread]
     static int Main(string[] args) {
         string action=args.FirstOrDefault() ?? "--show";
+        if (action == "--prepare-upgrade" && args.Length >= 2) {
+            try {
+                if (!UninstallSupport.WaitForEngine(args[1])) return UninstallSupport.RetryAfterRestart;
+                return args.Contains("--replace-driver")
+                    ? UninstallSupport.CheckDriver(args[1], args.Contains("--silent"))
+                    : 0;
+            } catch (Exception) { return 1; }
+        }
         bool stop=action=="--shutdown" || action=="--uninstall";
         try {
             using (var mutex=new Mutex(false,Instance)) {
@@ -223,7 +231,10 @@ class Manager {
                             }
                         }
                         CleanData();
-                        return UninstallSupport.CheckDriver(Root, args.Length > 1);
+                        int status = UninstallSupport.CheckDriver(Root, args.Contains("--silent"));
+                        if (status == 0 && args.Length > 1 && int.TryParse(args[1], out int uninstallPid))
+                            UninstallSupport.ScheduleTempCleanup(Root, uninstallPid);
+                        return status;
                     }
                     if (!Directory.Exists(Data)) {
                         try { Directory.CreateDirectory(Data); }
@@ -249,7 +260,7 @@ class Manager {
                 } finally {mutex.ReleaseMutex();}
             }
         } catch(Exception ex) {
-            if (action == "--uninstall" && args.Length == 1) MessageBox.Show(ex.GetBaseException().Message, Title);
+            if (action == "--uninstall" && !args.Contains("--silent")) MessageBox.Show(ex.GetBaseException().Message, Title);
             if (!stop && action!="--configure" && action!="--configure-upgrade") MessageBox.Show(ex.GetBaseException().Message,Title);
             return 1;
         }

@@ -8,7 +8,7 @@ Windows x64 上的 Codex 运行时降级拦截工具。切换 ChatGPT 账号后�
 
 ## 安装与启用
 
-已有 v2.0.0 的用户可直接运行新版安装包，保留原安装位置。升级后程序和快捷方式统一使用新名称，已有配置、日志和本机证书继续使用原数据目录。
+升级时请保留原安装位置。自 v2.0.3 起，安装程序会等待代理退出，并复用 SHA-256 相同的 WinDivert 驱动文件。需要替换的驱动仍被占用时，程序会检查驱动来源和其他使用者，无法安全替换时会在覆盖文件前提示。
 
 1. 在运行 ChatGPT 的 Windows 账号下打开 `CodexRuntimeGuard_Setup.exe`。选择可写的空目录，按需勾选桌面快捷方式、登录自启和启动时最小化。安装包自带 Python 和代理依赖，支持离线安装。
 2. 打开「Codex Runtime Guard」，确认主页显示本地运行时版本。首次安装默认未启用拦截。若检测到旧脚本版的受信任证书，程序会先询问是否停止旧代理并撤销旧证书信任。
@@ -41,6 +41,7 @@ Windows x64 上的 Codex 运行时降级拦截工具。切换 ChatGPT 账号后�
 - 2.0.2 卸载时会等待代理和重定向程序退出。若驱动仍被占用，程序会核对 WinDivert 服务路径并检查可见的其他使用者。仅在路径指向本次安装且未发现其他使用者时，才尝试正常停止驱动，Windows 可能要求管理员确认。
 - 若代理或驱动文件仍被占用，卸载程序会保留安装文件，尝试安排当前账户下次登录时重试一次。请按提示重启。若重试仍未成功，请关闭其他使用 WinDivert 的程序后重新卸载。重新安装会取消待执行的重试。
 - 启用拦截时，程序会在当前用户的注册表中另存根证书指纹。卸载会核对配置、备份指纹和本地 CA 证书，发现冲突时会停止清理。请保留证书文件以便核对。卸载不会清除 Windows 的使用历史。
+- 自 v2.0.3 起，卸载程序退出后会通过 Windows PowerShell 核对并删除本次卸载的两个临时文件及其空目录。如果系统策略阻止清理，后续兼容的 Inno Setup 卸载器仍可按自身机制回收。
 
 ## 从源码构建
 
@@ -67,6 +68,7 @@ Copy-Item -LiteralPath $installedRuntime -Destination .\payload\runtime -Recurse
 | [App.cs](App.cs)、[Main.xaml](Main.xaml) | 主窗口、托盘、配置和证书管理 |
 | [guard.py](payload/engine/guard.py) | 下载请求匹配、版本比较和日志 |
 | [launcher.py](payload/engine/launcher.py) | 依赖检查和代理启动 |
+| [UninstallSupport.cs](UninstallSupport.cs)、[CleanupUninstaller.ps1](CleanupUninstaller.ps1) | 检查驱动占用、清理卸载临时文件 |
 | [build.ps1](build.ps1)、[prepare_runtime.py](prepare_runtime.py)、[setup.iss](setup.iss) | 编译、依赖整理、安装与卸载 |
 | [requirements.txt](requirements.txt)、[THIRD_PARTY.md](THIRD_PARTY.md) | Python 包版本和第三方组件来源 |
 

@@ -21,7 +21,7 @@ try {
     )
     $references = $assemblies | ForEach-Object { "/r:$framework\$_.dll" }
     dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize /win32icon:app.ico `
-        /resource:Main.xaml,Main.xaml /out:payload\CodexRuntimeGuard.exe @references App.cs UninstallSupport.cs
+        /resource:Main.xaml,Main.xaml /resource:CleanupUninstaller.ps1,CleanupUninstaller.ps1 /out:payload\CodexRuntimeGuard.exe @references App.cs UninstallSupport.cs
     if ($LASTEXITCODE) { throw 'Compilation failed.' }
     if ($CompileOnly) { return }
 
