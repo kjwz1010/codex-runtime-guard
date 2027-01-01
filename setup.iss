@@ -1,6 +1,6 @@
 #define ProductName "Codex Runtime Guard"
 #define ProductExe "CodexRuntimeGuard.exe"
-#define ProductVersion "2.0.1"
+#define ProductVersion "2.0.2"
 #ifndef ChineseLanguageFile
   #define ChineseLanguageFile "compiler:Languages\ChineseSimplified.isl"
 #endif
@@ -55,6 +55,9 @@ Filename: "{app}\{#ProductExe}"; Parameters: "--show"; Description: "运行 {#Pr
 [Code]
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexRuntimeFilter_is1';
+  RetryKey = 'Software\Microsoft\Windows\CurrentVersion\RunOnce';
+  RetryName = 'CodexRuntimeGuardUninstall';
+  RetryMarker = 'CleanupPending';
   PreviousExe = 'CodexRuntimeFilter.exe';
 var
   PreviousDirectory: String;
@@ -173,10 +176,19 @@ begin
     Result := '0';
 end;
 
+procedure CancelPendingCleanup;
+begin
+  if RegValueExists(HKCU, RetryKey, RetryName) then
+    RegDeleteValue(HKCU, RetryKey, RetryName);
+  if RegValueExists(HKCU, UninstallKey, RetryMarker) then
+    RegDeleteValue(HKCU, UninstallKey, RetryMarker);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Arguments: String;
 begin
+  if CurStep = ssInstall then CancelPendingCleanup;
   if CurStep = ssPostInstall then
   begin
     if IsFreshInstall then
@@ -190,14 +202,76 @@ begin
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+function InitializeUninstall: Boolean;
+var
+  Token, Pending: String;
 begin
+  Token := ExpandConstant('{param:CRGRETRY|}');
+  Result := Token = '';
+  if not Result then
+    Result := RegQueryStringValue(HKCU, UninstallKey, RetryMarker, Pending) and (Pending = Token);
+end;
+
+function ScheduleCleanup: Boolean;
+var
+  Command, Token: String;
+begin
+  Result := False;
+  if ExpandConstant('{param:CRGRETRY|}') <> '' then Exit;
+  Token := GetDateTimeString('yyyymmddhhnnsszzz', '', '');
+  Command := '"' + ExpandConstant('{uninstallexe}') + '" /SILENT /NORESTART /CRGRETRY=' + Token;
+  if Length(Command) > 260 then Exit;
+  if not RegWriteStringValue(HKCU, UninstallKey, RetryMarker, Token) then Exit;
+  Result := RegWriteStringValue(HKCU, RetryKey, RetryName, Command);
+  if not Result then CancelPendingCleanup;
+end;
+
+procedure ReportUninstallIssue(const Detail: String);
+begin
+  Log(Detail);
+  SuppressibleMsgBox(Detail, mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Arguments, Directory, Remaining: String;
+  ExitCode: Integer;
+begin
+  Directory := ExpandConstant('{app}');
   if CurUninstallStep = usUninstall then
   begin
-    if not RunManager(ExpandConstant('{app}'), '{#ProductExe}', '--uninstall') then
+    CancelPendingCleanup;
+    Arguments := '--uninstall';
+    if UninstallSilent then Arguments := Arguments + ' --silent';
+    if not Exec(AddBackslash(Directory) + '{#ProductExe}', Arguments, Directory,
+                SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     begin
-      SuppressibleMsgBox('程序未能确认代理和证书已清理，卸载已停止。请使用原安装账户退出程序后重试。若程序文件缺失，请先重新安装以修复。', mbError, MB_OK, IDOK);
+      ReportUninstallIssue('无法启动清理程序。请重新安装以修复，再卸载。');
       Abort;
     end;
+    if ExitCode = 3 then
+    begin
+      if ScheduleCleanup then
+        ReportUninstallIssue('代理或驱动文件仍被占用，卸载尚未完成。请重启电脑并登录当前账户，系统将自动重试一次卸载。')
+      else
+        ReportUninstallIssue('代理或驱动文件仍被占用。请关闭其他使用 WinDivert 的程序，重启后手动重试卸载。');
+      Abort;
+    end;
+    if ExitCode <> 0 then
+    begin
+      ReportUninstallIssue('清理未完成，已保留程序文件。请使用原安装账户退出程序后重试。');
+      Abort;
+    end;
+  end;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Remaining := '';
+    if HasEntries(Directory) then Remaining := Directory + #13#10;
+    if HasEntries(ExpandConstant('{localappdata}\CodexRuntimeGuard')) then
+      Remaining := Remaining + ExpandConstant('{localappdata}\CodexRuntimeGuard') + #13#10;
+    if HasEntries(ExpandConstant('{localappdata}\CodexRuntimeFilter')) then
+      Remaining := Remaining + ExpandConstant('{localappdata}\CodexRuntimeFilter') + #13#10;
+    if Remaining <> '' then
+      ReportUninstallIssue('以下位置仍有文件，请核对后处理。' + #13#10 + Remaining);
   end;
 end;

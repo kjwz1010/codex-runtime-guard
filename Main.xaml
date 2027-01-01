@@ -382,7 +382,7 @@
                             </Canvas>
                             <StackPanel>
                                 <TextBlock Text="Codex Runtime Guard" FontSize="21" FontWeight="SemiBold"/>
-                                <TextBlock Text="版本 2.0.1   ·   Windows x64" Style="{StaticResource Label}" Margin="0,3,0,0"/>
+                                <TextBlock Text="版本 2.0.2   ·   Windows x64" Style="{StaticResource Label}" Margin="0,3,0,0"/>
                             </StackPanel>
                         </StackPanel>
                         <TextBlock Text="拦截范围" Style="{StaticResource Heading}"/>

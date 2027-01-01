@@ -17,7 +17,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using static System.Environment;
-[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyVersion("2.0.2.0")]
 [assembly: AssemblyProduct("Codex Runtime Guard")]
 [assembly: AssemblyTitle("Codex Runtime Guard")]
 [assembly: AssemblyDescription("Codex Runtime Guard")]
@@ -33,6 +33,8 @@ class Manager {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "Codex Runtime Guard";
     const string PreviousRunName = "CodexRuntimeFilter2";
+    const string CertificateKey = @"Software\CodexRuntimeGuard";
+    const string CertificateValue = "TrustedThumbprint";
     static readonly string Home = GetFolderPath(SpecialFolder.UserProfile);
     static readonly string LocalData = GetFolderPath(SpecialFolder.LocalApplicationData);
     static string Data = Path.Combine(LocalData, "CodexRuntimeGuard");
@@ -105,7 +107,8 @@ class Manager {
             var found=store.Certificates.Find(X509FindType.FindByThumbprint,thumb,false);
             if (remove && found.Count>0) {
                 foreach (var cert in found) {
-                    if (!cert.Subject.Contains("CN=mitmproxy")) throw new Exception("证书名称不匹配，已停止撤销。");
+                    if (cert.GetNameInfo(X509NameType.SimpleName, false) != "mitmproxy" || cert.Subject != cert.Issuer)
+                        throw new Exception("证书名称或颁发者不匹配，已停止撤销。");
                     store.Remove(cert);
                 }
                 if (Trust(thumb)) throw new Exception("证书仍受信任，请核对指纹 " + thumb);
@@ -113,9 +116,60 @@ class Manager {
             return found.Count>0;
         }
     }
+    static string SavedThumbprint() {
+        using (var key = Registry.CurrentUser.OpenSubKey(CertificateKey))
+            return key?.GetValue(CertificateValue) as string;
+    }
+    static void RememberCertificate(string thumbprint) {
+        string previous = SavedThumbprint();
+        if (string.Equals(previous, thumbprint, StringComparison.OrdinalIgnoreCase)) return;
+        if (Trust(previous)) throw new InvalidOperationException("之前的根证书仍受信任，请先核对指纹 " + previous);
+        using (var key = Registry.CurrentUser.CreateSubKey(CertificateKey))
+            key.SetValue(CertificateValue, thumbprint);
+    }
+    static void RevokeForUninstall() {
+        // A lost profile must not leave a trusted CA behind. Never select a root by name alone.
+        var thumbprints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool needsFingerprint = false;
+        foreach (string value in new[] { SavedThumbprint(), settings.Thumbprint }) {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            if (value.Length == 40 && value.All(Uri.IsHexDigit)) thumbprints.Add(value);
+            else needsFingerprint = true;
+        }
+        if (Directory.Exists(Certs)) {
+            PrivateDirectory(Certs);
+            foreach (string file in new[] { "mitmproxy-ca-cert.cer", "mitmproxy-ca-cert.pem" }) {
+                string path = Path.Combine(Certs, file);
+                if (!File.Exists(path)) continue;
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("证书文件不能是链接 " + path);
+                try {
+                    using (var cert = new X509Certificate2(path))
+                        thumbprints.Add(cert.Thumbprint);
+                } catch (System.Security.Cryptography.CryptographicException) {
+                    needsFingerprint = true;
+                }
+            }
+            if (File.Exists(Path.Combine(Certs, "mitmproxy-ca.pem"))) needsFingerprint = true;
+        }
+        if (thumbprints.Count > 1 || (thumbprints.Count == 0 && needsFingerprint))
+            throw new InvalidOperationException("无法唯一确认本程序根证书的指纹，请保留证书目录并核对 " + Certs);
+        Trust(thumbprints.SingleOrDefault(), true);
+        ForgetCertificate();
+    }
+    static void ForgetCertificate() {
+        bool empty;
+        using (var key = Registry.CurrentUser.OpenSubKey(CertificateKey, true)) {
+            if (key == null) return;
+            key.DeleteValue(CertificateValue, false);
+            empty = key.ValueCount == 0 && key.SubKeyCount == 0;
+        }
+        if (empty) Registry.CurrentUser.DeleteSubKey(CertificateKey, false);
+    }
     static void CleanData() {
-        Trust(settings.Thumbprint,true);
+        RevokeForUninstall();
         SetLogin(false);
+        if (!Directory.Exists(Data)) return;
         foreach (var folder in new[]{Logs,Certs}) {
             if (!Directory.Exists(folder)) continue;
             PrivateDirectory(folder);
@@ -147,17 +201,36 @@ class Manager {
                     if (action=="--shutdown") return 0;
                     // Reuse the previous profile so upgrades keep the same local CA and logs.
                     string previousData = Path.Combine(LocalData, "CodexRuntimeFilter");
-                    if (!File.Exists(Config) && File.Exists(Path.Combine(previousData, "config.json")))
+                    if (!File.Exists(Config) && !Directory.Exists(Certs) &&
+                        (File.Exists(Path.Combine(previousData, "config.json")) || Directory.Exists(Path.Combine(previousData, "certs"))))
                         Data = previousData;
-                    if (Directory.Exists(Path.Combine(Root,"UserData")) && !File.Exists(Config)) Data=Path.Combine(Root,"UserData");
-                    if (action=="--uninstall" && !Directory.Exists(Data)) {SetLogin(false);return 0;}
+                    if (Directory.Exists(Path.Combine(Root,"UserData")) && !File.Exists(Config) && !Directory.Exists(Certs))
+                        Data=Path.Combine(Root,"UserData");
+                    if (action == "--uninstall") {
+                        settings = new Settings();
+                        if (!UninstallSupport.WaitForEngine(Root)) {
+                            SetLogin(false);
+                            return UninstallSupport.RetryAfterRestart;
+                        }
+                        if (Directory.Exists(Data)) PrivateDirectory(Data);
+                        if (File.Exists(Config)) {
+                            string contents = File.ReadAllText(Config);
+                            try {
+                                settings = Json.Deserialize<Settings>(contents) ?? new Settings();
+                            } catch (Exception error) when (error is ArgumentException || error is InvalidOperationException ||
+                                error is FormatException || error is InvalidCastException || error is OverflowException) {
+                                // A damaged configuration can still be recovered from the CA or the independent fingerprint.
+                            }
+                        }
+                        CleanData();
+                        return UninstallSupport.CheckDriver(Root, args.Length > 1);
+                    }
                     if (!Directory.Exists(Data)) {
                         try { Directory.CreateDirectory(Data); }
                         catch(UnauthorizedAccessException) { Data=Path.Combine(Root,"UserData"); }
                     }
                     PrivateDirectory(Data);
                     settings=File.Exists(Config)?Json.Deserialize<Settings>(File.ReadAllText(Config)):new Settings();
-                    if(action=="--uninstall") { CleanData(); return 0; }
                     if (action == "--configure-upgrade") {
                         UpgradeLogin();
                         return 0;
@@ -176,6 +249,7 @@ class Manager {
                 } finally {mutex.ReleaseMutex();}
             }
         } catch(Exception ex) {
+            if (action == "--uninstall" && args.Length == 1) MessageBox.Show(ex.GetBaseException().Message, Title);
             if (!stop && action!="--configure" && action!="--configure-upgrade") MessageBox.Show(ex.GetBaseException().Message,Title);
             return 1;
         }
@@ -264,6 +338,9 @@ class Manager {
             Log("代理已停止");
         }
         Trust(settings.Thumbprint,true);
+        if (settings.Thumbprint != null &&
+            string.Equals(settings.Thumbprint, SavedThumbprint(), StringComparison.OrdinalIgnoreCase))
+            ForgetCertificate();
     }
     async void Toggle(bool resume=false) {
         if(busy) return;
@@ -291,6 +368,7 @@ class Manager {
             }
             settings.Thumbprint=cert.Thumbprint;
             Save();
+            RememberCertificate(cert.Thumbprint);
             if(!Trust(cert.Thumbprint)) {
                 using(var store=new X509Store(StoreName.Root,StoreLocation.CurrentUser)) {
                     store.Open(OpenFlags.ReadWrite);
